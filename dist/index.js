@@ -471,10 +471,13 @@ class CopyBot {
         // Execute the buy at configured amount using bullpen
         const copyAmount = this.config.copyAmountUsd;
         // Check wallet balance and switch if needed before trading
-        const canTrade = await this.checkAndSwitchWallet();
-        if (!canTrade) {
-            console.log(`  → Skipping BUY: no available wallet with sufficient balance`);
-            return;
+        // Skip in paper mode — no real wallet needed
+        if (!PAPER_MODE) {
+            const canTrade = await this.checkAndSwitchWallet();
+            if (!canTrade) {
+                console.log(`  → Skipping BUY: no available wallet with sufficient balance`);
+                return;
+            }
         }
         console.log(`  → Copying BUY: ${marketSlug} ${outcome} $${copyAmount} (wallet: ${this.currentWallet?.slice(0, 10) || 'default'}...)`);
         const result = bp.executeBuy(marketSlug, outcome, copyAmount);
