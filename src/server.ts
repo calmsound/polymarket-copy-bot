@@ -1,0 +1,224 @@
+// ─── HTTP Server — serves trade data on port 3001 ──────────────────────────────
+
+import express, { Request, Response, NextFunction } from 'express';
+import type { Database } from './store';
+import { isPaperMode, executeBuy, executeSell } from './bullpen';
+import type { Config } from './config';
+
+export interface ServerHooks {
+  db: () => Database;
+  onStart?: () => void;
+  onStop?: () => void;
+  getConfig?: () => Config;
+  onConfigUpdate?: (partial: Partial<Config>) => Config;
+  onTrade?: (trade: { side: 'buy' | 'sell'; slug: string; outcome: string; amount: number; shares?: number; success: boolean; error?: string }) => void;
+}
+
+export function startServer(hooks: ServerHooks): void {
+  const app = express();
+
+  app.use(express.json());
+
+  // CORS headers for the dashboard
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.header('Access-Control-Allow-Origin', '*');
+    res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.header('Access-Control-Allow-Headers', 'Content-Type');
+    if (_req.method === 'OPTIONS') {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  });
+
+  // GET /api/trades — full trade history
+  app.get('/api/trades', (_req: Request, res: Response) => {
+    const data = hooks.db();
+    res.json(data.trades);
+  });
+
+  // GET /api/positions — current positions
+  app.get('/api/positions', (_req: Request, res: Response) => {
+    const data = hooks.db();
+    res.json(data.positions);
+  });
+
+  // GET /api/status — bot runtime state
+  app.get('/api/status', (_req: Request, res: Response) => {
+    const data = hooks.db();
+    res.json({ ...data.state, paper: isPaperMode() });
+  });
+
+  // GET /api/config — current bot config (e.g. copy amount)
+  app.get('/api/config', (_req: Request, res: Response) => {
+    if (!hooks.getConfig) {
+      res.status(501).json({ ok: false, error: 'config endpoint not implemented' });
+      return;
+    }
+    res.json(hooks.getConfig());
+  });
+
+  // POST /api/config — update bot config (partial body, e.g. { copyAmountUsd: 10 })
+  app.post('/api/config', (req: Request, res: Response) => {
+    if (!hooks.onConfigUpdate) {
+      res.status(501).json({ ok: false, error: 'config endpoint not implemented' });
+      return;
+    }
+    const partial = (req.body || {}) as Partial<Config>;
+    try {
+      const next = hooks.onConfigUpdate(partial);
+      res.json({ ok: true, config: next });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ ok: false, error: msg });
+    }
+  });
+
+  // POST /api/bot/start — start the bot
+  app.post('/api/bot/start', (_req: Request, res: Response) => {
+    if (hooks.onStart) {
+      hooks.onStart();
+      res.json({ ok: true, status: 'started' });
+    } else {
+      res.status(400).json({ ok: false, error: 'Bot already running' });
+    }
+  });
+
+  // POST /api/bot/stop — stop the bot
+  app.post('/api/bot/stop', (_req: Request, res: Response) => {
+    if (hooks.onStop) {
+      hooks.onStop();
+      res.json({ ok: true, status: 'stopped' });
+    } else {
+      res.status(400).json({ ok: false, error: 'Bot already stopped' });
+    }
+  });
+
+  // GET /api/pnl — calculate real P&L from trade records
+  app.get('/api/pnl', (_req: Request, res: Response) => {
+    const data = hooks.db();
+    const trades = data.trades;
+    const wins = trades.filter(t => t.success === true).length;
+    const losses = trades.filter(t => t.success === false).length;
+    const totalPnl = trades.reduce((sum, t) => {
+      if (t.pnl != null) return sum + t.pnl;
+      if (t.profit_loss != null) return sum + t.profit_loss;
+      if (t.success === true) return sum + 1;
+      if (t.success === false) return sum - 1;
+      return sum;
+    }, 0);
+    const pnl24h = trades.filter(t => {
+      const ts = t.copiedAt || t.timestamp || 0;
+      return new Date(ts).getTime() > Date.now() - 86400000;
+    }).reduce((sum, t) => {
+      if (t.pnl != null) return sum + t.pnl;
+      if (t.profit_loss != null) return sum + t.profit_loss;
+      if (t.success === true) return sum + 1;
+      if (t.success === false) return sum - 1;
+      return sum;
+    }, 0);
+    res.json({
+      totalPnl: Math.round(totalPnl * 100) / 100,
+      pnl24h: Math.round(pnl24h * 100) / 100,
+      wins,
+      losses,
+      totalTrades: trades.length,
+      winRate: trades.length > 0 ? Math.round((wins / trades.length) * 10000) / 100 : 0,
+    });
+  });
+
+  // GET /api/health — simple health check
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, uptime: process.uptime() });
+  });
+
+  // POST /api/trade/buy — manual buy trade
+  app.post('/api/trade/buy', (req: Request, res: Response) => {
+    const { slug, outcome, amount } = req.body;
+    if (!slug || !outcome || amount == null) {
+      res.status(400).json({ ok: false, error: 'Missing required fields: slug, outcome, amount' });
+      return;
+    }
+    const numAmount = Number(amount);
+    if (isNaN(numAmount) || numAmount <= 0) {
+      res.status(400).json({ ok: false, error: 'amount must be a positive number' });
+      return;
+    }
+    console.log(`[server] Manual BUY: ${slug} ${outcome} $${numAmount}`);
+    const result = executeBuy(slug, outcome, numAmount);
+    if (hooks.onTrade) {
+      hooks.onTrade({
+        side: 'buy',
+        slug,
+        outcome,
+        amount: numAmount,
+        success: result.success,
+        error: result.error,
+      });
+    }
+    res.json({ ok: result.success, result });
+  });
+
+  // POST /api/trade/sell — manual sell trade
+  app.post('/api/trade/sell', (req: Request, res: Response) => {
+    const { slug, outcome, shares } = req.body;
+    if (!slug || !outcome || shares == null) {
+      res.status(400).json({ ok: false, error: 'Missing required fields: slug, outcome, shares' });
+      return;
+    }
+    const numShares = Number(shares);
+    if (isNaN(numShares) || numShares <= 0) {
+      res.status(400).json({ ok: false, error: 'shares must be a positive number' });
+      return;
+    }
+    console.log(`[server] Manual SELL: ${slug} ${outcome} ${numShares} shares`);
+    const result = executeSell(slug, outcome, numShares);
+    if (hooks.onTrade) {
+      hooks.onTrade({
+        side: 'sell',
+        slug,
+        outcome,
+        amount: numShares,
+        shares: numShares,
+        success: result.success,
+        error: result.error,
+      });
+    }
+    res.json({ ok: result.success, result });
+  });
+
+  // GET / — dashboard landing (just a status message)
+  app.get('/', (_req: Request, res: Response) => {
+    res.json({
+      name: 'Polymarket Copy Bot',
+      version: '1.0.0',
+      endpoints: {
+        trades: '/api/trades',
+        positions: '/api/positions',
+        status: '/api/status',
+        config: '/api/config',
+        health: '/api/health',
+        start: 'POST /api/bot/start',
+        stop: 'POST /api/bot/stop',
+        updateConfig: 'POST /api/config',
+        manualBuy: 'POST /api/trade/buy',
+        manualSell: 'POST /api/trade/sell',
+      },
+    });
+  });
+
+  const PORT = 3001;
+  app.listen(PORT, () => {
+    console.log(`[server] HTTP server running on http://localhost:${PORT}`);
+    console.log(`[server]  GET /api/trades          — trade history`);
+    console.log(`[server]  GET /api/positions       — current positions`);
+    console.log(`[server]  GET /api/status          — bot status`);
+    console.log(`[server]  GET /api/config          — bot config (e.g. copy amount)`);
+    console.log(`[server]  POST /api/config         — update bot config (partial body)`);
+    console.log(`[server]  POST /api/bot/start      — start bot`);
+    console.log(`[server]  POST /api/bot/stop       — stop bot`);
+    console.log(`[server]  POST /api/trade/buy      — manual buy trade`);
+    console.log(`[server]  POST /api/trade/sell     — manual sell trade`);
+    console.log(`[server]  GET /api/health          — health check`);
+  });
+}

@@ -1,0 +1,20 @@
+/** Runtime-configurable bot settings */
+export interface Config {
+    /** USD amount per copied trade */
+    copyAmountUsd: number;
+}
+/**
+ * Parse CLI args for `--amount <N>`.
+ * Returns the override value if present and valid, otherwise null.
+ */
+export declare function parseAmountArg(argv: string[]): number | null;
+/** Read config from disk, returning defaults if missing / corrupt */
+export declare function loadConfig(): Config;
+/** Write config to disk atomically (tmp → rename) */
+export declare function saveConfig(cfg: Config): void;
+/**
+ * Apply a partial update to the config, validating inputs.
+ * Throws if a field is invalid; the existing config is unchanged.
+ */
+export declare function updateConfig(current: Config, partial: Partial<Config>): Config;
+//# sourceMappingURL=config.d.ts.map
