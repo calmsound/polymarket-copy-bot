@@ -7,6 +7,12 @@ import * as path from 'path';
 
 const CONFIG_PATH = path.resolve(__dirname, '..', 'config.json');
 
+/** Per-trader filter: address → enabled state + display name */
+export interface TraderFilter {
+  enabled: boolean;
+  displayName: string;
+}
+
 /** Runtime-configurable bot settings */
 export interface Config {
   /** USD amount per copied trade */
@@ -15,6 +21,8 @@ export interface Config {
   stopLossPercent: number;
   /** Take-profit trigger: auto-sell when price rises this % above cost basis (0 = disabled) */
   takeProfitPercent: number;
+  /** Per-trader enable/disable & metadata. Address → filter. */
+  traderFilters: Record<string, TraderFilter>;
 }
 
 /** Default config used when config.json is missing or invalid */
@@ -23,6 +31,7 @@ function defaultConfig(): Config {
     copyAmountUsd: 5,
     stopLossPercent: 0,
     takeProfitPercent: 0,
+    traderFilters: {},
   };
 }
 
@@ -60,7 +69,11 @@ export function loadConfig(): Config {
       typeof parsed.takeProfitPercent === 'number' && parsed.takeProfitPercent >= 0
         ? parsed.takeProfitPercent
         : defaults.takeProfitPercent;
-    return { copyAmountUsd, stopLossPercent, takeProfitPercent };
+    const traderFilters =
+      parsed.traderFilters && typeof parsed.traderFilters === 'object'
+        ? parsed.traderFilters
+        : defaults.traderFilters;
+    return { copyAmountUsd, stopLossPercent, takeProfitPercent, traderFilters };
   } catch {
     return defaultConfig();
   }

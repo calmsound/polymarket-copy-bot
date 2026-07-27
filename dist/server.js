@@ -60,6 +60,34 @@ function startServer(hooks) {
             res.status(400).json({ ok: false, error: msg });
         }
     });
+    // GET /api/tracked-traders — list tracked traders with enabled state
+    app.get('/api/tracked-traders', (_req, res) => {
+        if (!hooks.getTrackedTraders) {
+            res.status(501).json({ ok: false, error: 'tracked-traders endpoint not implemented' });
+            return;
+        }
+        res.json(hooks.getTrackedTraders());
+    });
+    // POST /api/tracked-traders — toggle a trader's enabled state
+    app.post('/api/tracked-traders', (req, res) => {
+        if (!hooks.updateTrackedTrader) {
+            res.status(501).json({ ok: false, error: 'tracked-traders endpoint not implemented' });
+            return;
+        }
+        const { address, enabled } = req.body || {};
+        if (!address || typeof enabled !== 'boolean') {
+            res.status(400).json({ ok: false, error: 'body must have address (string) and enabled (boolean)' });
+            return;
+        }
+        try {
+            hooks.updateTrackedTrader(address, enabled);
+            res.json({ ok: true, address, enabled });
+        }
+        catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            res.status(404).json({ ok: false, error: msg });
+        }
+    });
     // POST /api/bot/start — start the bot
     app.post('/api/bot/start', (_req, res) => {
         if (hooks.onStart) {
@@ -187,10 +215,12 @@ function startServer(hooks) {
                 positions: '/api/positions',
                 status: '/api/status',
                 config: '/api/config',
+                'tracked-traders': '/api/tracked-traders',
                 health: '/api/health',
                 start: 'POST /api/bot/start',
                 stop: 'POST /api/bot/stop',
                 updateConfig: 'POST /api/config',
+                updateTrackedTrader: 'POST /api/tracked-traders',
                 manualBuy: 'POST /api/trade/buy',
                 manualSell: 'POST /api/trade/sell',
             },

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import PNLCard from './components/PNLCard'
 import WinRateChart from './components/WinRateChart'
 import PositionsTable from './components/PositionsTable'
+import TraderFilter from './components/TraderFilter'
 import TradeLog from './components/TradeLog'
 import BotToggle from './components/BotToggle'
 
@@ -10,6 +11,7 @@ const API_BASE = 'http://localhost:3001'
 export default function App() {
   const [trades, setTrades] = useState([])
   const [positions, setPositions] = useState([])
+  const [trackedTraders, setTrackedTraders] = useState([])
   const [botStatus, setBotStatus] = useState('stopped')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -42,6 +44,60 @@ export default function App() {
     }
   }, [])
 
+  const fetchTrackedTraders = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/tracked-traders`)
+      if (!res.ok) return
+      const data = await res.json()
+      const list = Array.isArray(data) ? data : (data.traders || [])
+      setTrackedTraders(list)
+    } catch {
+      // endpoint may not be ready yet; noop
+    }
+  }, [])
+
+  const handleToggleTrader = useCallback(async (address, enabled) => {
+    // Optimistic update
+    setTrackedTraders(prev =>
+      prev.map(t => t.address === address ? { ...t, enabled } : t)
+    )
+    try {
+      const res = await fetch(`${API_BASE}/api/tracked-traders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address, enabled }),
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      // Sync with server response
+      const data = await res.json()
+      if (data.traders) {
+        setTrackedTraders(data.traders)
+      }
+    } catch (err) {
+      console.error('Toggle trader failed:', err)
+      // Revert on error
+      setTrackedTraders(prev =>
+        prev.map(t => t.address === address ? { ...t, enabled: !enabled } : t)
+      )
+    }
+  }, [])
+
+  const handleAddTrader = useCallback(async (address, enabled) => {
+    const res = await fetch(`${API_BASE}/api/tracked-traders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ address, enabled }),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const data = await res.json()
+    if (data.traders) {
+      setTrackedTraders(data.traders)
+    } else {
+      // If server returns just success, refetch to sync
+      await fetchTrackedTraders()
+    }
+  }, [fetchTrackedTraders])
+
   const fetchBotStatus = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/api/status`)
@@ -57,13 +113,15 @@ export default function App() {
   useEffect(() => {
     fetchTrades()
     fetchPositions()
+    fetchTrackedTraders()
     fetchBotStatus()
     const interval = setInterval(() => {
       fetchTrades()
       fetchPositions()
+      fetchTrackedTraders()
     }, 5000)
     return () => clearInterval(interval)
-  }, [fetchTrades, fetchPositions, fetchBotStatus])
+  }, [fetchTrades, fetchPositions, fetchTrackedTraders, fetchBotStatus])
 
   // Derive stats from trades
   const totalTrades = trades.length
@@ -123,6 +181,15 @@ export default function App() {
           <PNLCard totalPnl={totalPnl} pnl24h={pnl24h} loading={loading} />
           <WinRateChart winRate={winRate} wins={wins} losses={losses} loading={loading} />
         </div>
+
+        {/* Tracked Traders */}
+        <TraderFilter
+          traders={trackedTraders}
+          loading={loading}
+          onToggle={handleToggleTrader}
+          onAdd={handleAddTrader}
+          apiBase={API_BASE}
+        />
 
         {/* Control Panel — bot toggle + manual buy/sell forms */}
         <div className="card">

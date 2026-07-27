@@ -49,6 +49,7 @@ function defaultConfig() {
         copyAmountUsd: 5,
         stopLossPercent: 0,
         takeProfitPercent: 0,
+        traderFilters: {},
     };
 }
 /**
@@ -83,7 +84,10 @@ function loadConfig() {
         const takeProfitPercent = typeof parsed.takeProfitPercent === 'number' && parsed.takeProfitPercent >= 0
             ? parsed.takeProfitPercent
             : defaults.takeProfitPercent;
-        return { copyAmountUsd, stopLossPercent, takeProfitPercent };
+        const traderFilters = parsed.traderFilters && typeof parsed.traderFilters === 'object'
+            ? parsed.traderFilters
+            : defaults.traderFilters;
+        return { copyAmountUsd, stopLossPercent, takeProfitPercent, traderFilters };
     }
     catch {
         return defaultConfig();

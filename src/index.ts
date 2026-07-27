@@ -99,6 +99,39 @@ class CopyBot {
   }
 
   /**
+   * Return a list of tracked traders with their enabled state.
+   * Derived from config.traderFilters merged with bot state addresses.
+   */
+  getTrackedTraders(): Array<{ address: string; displayName: string; enabled: boolean }> {
+    const addresses = this.db.state.trackedAddresses;
+    return addresses.map((addr) => {
+      const filter = this.config.traderFilters[addr];
+      return {
+        address: addr,
+        displayName: filter?.displayName || addr.slice(0, 10),
+        enabled: filter ? filter.enabled : true, // default enabled
+      };
+    });
+  }
+
+  /**
+   * Toggle a trader's enabled state. Throws if address is not tracked.
+   */
+  updateTrackedTrader(address: string, enabled: boolean): void {
+    const addresses = this.db.state.trackedAddresses;
+    if (!addresses.includes(address)) {
+      throw new Error(`Trader not found: ${address}`);
+    }
+    const filters = { ...this.config.traderFilters };
+    if (!filters[address]) {
+      filters[address] = { enabled: true, displayName: address.slice(0, 10) };
+    }
+    filters[address] = { ...filters[address], enabled };
+    this.config = cfg.updateConfig(this.config, { traderFilters: filters });
+    console.log(`[config] Trader ${address.slice(0, 10)}… ${enabled ? 'enabled' : 'disabled'}`);
+  }
+
+  /**
    * Update config in memory and persist to disk.
    * Returns the new config. Throws on validation failure.
    */
@@ -147,10 +180,11 @@ class CopyBot {
 
     // 2. Add each trader to the tracker (if valid address)
     const addresses: string[] = [];
+    const filters = { ...this.config.traderFilters };
     for (const t of traders) {
       const addr = t.wallet_address || t.address;
       if (!addr || !addr.startsWith('0x')) continue;
-      const name = displayName(t);
+      const name = displayName(t) || addr.slice(0, 10);
       try {
         bp.addTrackerAddress(addr, name ?? undefined);
         console.log(`  ✓ Tracking ${name?.padEnd(20) || addr.slice(0, 20)} (rank #${t.rank}, P&L: $${(t.realized_pnl_all || 0).toLocaleString()})`);
@@ -159,6 +193,23 @@ class CopyBot {
         console.log(`  ? Already tracked or error: ${addr}`);
         addresses.push(addr);
       }
+      // Ensure filter entry exists (default enabled)
+      if (!filters[addr]) {
+        filters[addr] = { enabled: true, displayName: name || addr.slice(0, 10) };
+      } else if (!filters[addr].displayName) {
+        filters[addr] = { ...filters[addr], displayName: name || addr.slice(0, 10) };
+      }
+    }
+
+    // Persist updated trader filters
+    if (Object.keys(filters).length !== Object.keys(this.config.traderFilters).length) {
+      this.config = cfg.updateConfig(this.config, { traderFilters: filters });
+    }
+
+    // Log enabled/disabled summary
+    const disabledCount = addresses.filter(a => filters[a]?.enabled === false).length;
+    if (disabledCount > 0) {
+      console.log(`  ⏸ ${disabledCount} trader(s) disabled — will skip their trades`);
     }
 
     this.db.state.trackedAddresses = addresses;
@@ -219,6 +270,13 @@ class CopyBot {
         const shares = extractShares(trade);
         const traderAddr = trade.address || trade.wallet_address || 'unknown';
         const tradeTimestamp = trade.timestamp || now;
+
+        // Skip trades from disabled traders
+        const filter = this.config.traderFilters[traderAddr];
+        if (filter && !filter.enabled) {
+          console.log(`  ⏸ Skipping — trader disabled: ${traderAddr.slice(0, 10)}…`);
+          continue;
+        }
 
         console.log(`  📊 ${side.toUpperCase()} ${marketSlug} | ${outcome} | $${sizeUsd} | ${shares} shares`);
 
@@ -536,6 +594,8 @@ class CopyBot {
       onStop: () => { this.stop(); },
       getConfig: () => this.getConfig(),
       onConfigUpdate: (partial) => this.updateConfig(partial),
+      getTrackedTraders: () => this.getTrackedTraders(),
+      updateTrackedTrader: (address, enabled) => this.updateTrackedTrader(address, enabled),
       onTrade: (trade) => {
         this.db.state.totalTradesCopied++;
         store.addTrade(this.db, {

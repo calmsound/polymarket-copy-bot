@@ -1,3 +1,8 @@
+/** Per-trader filter: address → enabled state + display name */
+export interface TraderFilter {
+    enabled: boolean;
+    displayName: string;
+}
 /** Runtime-configurable bot settings */
 export interface Config {
     /** USD amount per copied trade */
@@ -6,6 +11,8 @@ export interface Config {
     stopLossPercent: number;
     /** Take-profit trigger: auto-sell when price rises this % above cost basis (0 = disabled) */
     takeProfitPercent: number;
+    /** Per-trader enable/disable & metadata. Address → filter. */
+    traderFilters: Record<string, TraderFilter>;
 }
 /**
  * Parse CLI args for `--amount <N>`.

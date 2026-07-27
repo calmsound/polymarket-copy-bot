@@ -12,6 +12,10 @@ export interface ServerHooks {
   getConfig?: () => Config;
   onConfigUpdate?: (partial: Partial<Config>) => Config;
   onTrade?: (trade: { side: 'buy' | 'sell'; slug: string; outcome: string; amount: number; shares?: number; success: boolean; error?: string }) => void;
+  /** Return list of tracked traders with their enabled state */
+  getTrackedTraders?: () => Array<{ address: string; displayName: string; enabled: boolean }>;
+  /** Toggle a trader's enabled state. Throws if address not found. */
+  updateTrackedTrader?: (address: string, enabled: boolean) => void;
 }
 
 export function startServer(hooks: ServerHooks): void {
@@ -71,6 +75,35 @@ export function startServer(hooks: ServerHooks): void {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       res.status(400).json({ ok: false, error: msg });
+    }
+  });
+
+  // GET /api/tracked-traders — list tracked traders with enabled state
+  app.get('/api/tracked-traders', (_req: Request, res: Response) => {
+    if (!hooks.getTrackedTraders) {
+      res.status(501).json({ ok: false, error: 'tracked-traders endpoint not implemented' });
+      return;
+    }
+    res.json(hooks.getTrackedTraders());
+  });
+
+  // POST /api/tracked-traders — toggle a trader's enabled state
+  app.post('/api/tracked-traders', (req: Request, res: Response) => {
+    if (!hooks.updateTrackedTrader) {
+      res.status(501).json({ ok: false, error: 'tracked-traders endpoint not implemented' });
+      return;
+    }
+    const { address, enabled } = req.body || {};
+    if (!address || typeof enabled !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'body must have address (string) and enabled (boolean)' });
+      return;
+    }
+    try {
+      hooks.updateTrackedTrader(address, enabled);
+      res.json({ ok: true, address, enabled });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(404).json({ ok: false, error: msg });
     }
   });
 
@@ -197,10 +230,12 @@ export function startServer(hooks: ServerHooks): void {
         positions: '/api/positions',
         status: '/api/status',
         config: '/api/config',
+        'tracked-traders': '/api/tracked-traders',
         health: '/api/health',
         start: 'POST /api/bot/start',
         stop: 'POST /api/bot/stop',
         updateConfig: 'POST /api/config',
+        updateTrackedTrader: 'POST /api/tracked-traders',
         manualBuy: 'POST /api/trade/buy',
         manualSell: 'POST /api/trade/sell',
       },
