@@ -47,6 +47,8 @@ const CONFIG_PATH = path.resolve(__dirname, '..', 'config.json');
 function defaultConfig() {
     return {
         copyAmountUsd: 5,
+        stopLossPercent: 0,
+        takeProfitPercent: 0,
     };
 }
 /**
@@ -75,7 +77,13 @@ function loadConfig() {
         const copyAmountUsd = typeof parsed.copyAmountUsd === 'number' && parsed.copyAmountUsd > 0
             ? parsed.copyAmountUsd
             : defaults.copyAmountUsd;
-        return { copyAmountUsd };
+        const stopLossPercent = typeof parsed.stopLossPercent === 'number' && parsed.stopLossPercent >= 0
+            ? parsed.stopLossPercent
+            : defaults.stopLossPercent;
+        const takeProfitPercent = typeof parsed.takeProfitPercent === 'number' && parsed.takeProfitPercent >= 0
+            ? parsed.takeProfitPercent
+            : defaults.takeProfitPercent;
+        return { copyAmountUsd, stopLossPercent, takeProfitPercent };
     }
     catch {
         return defaultConfig();
@@ -104,6 +112,24 @@ function updateConfig(current, partial) {
             throw new Error('copyAmountUsd exceeds safety cap (100000)');
         }
         next.copyAmountUsd = partial.copyAmountUsd;
+    }
+    if (partial.stopLossPercent !== undefined) {
+        if (typeof partial.stopLossPercent !== 'number' || !Number.isFinite(partial.stopLossPercent)) {
+            throw new Error('stopLossPercent must be a finite number');
+        }
+        if (partial.stopLossPercent < 0 || partial.stopLossPercent > 100) {
+            throw new Error('stopLossPercent must be between 0 and 100');
+        }
+        next.stopLossPercent = partial.stopLossPercent;
+    }
+    if (partial.takeProfitPercent !== undefined) {
+        if (typeof partial.takeProfitPercent !== 'number' || !Number.isFinite(partial.takeProfitPercent)) {
+            throw new Error('takeProfitPercent must be a finite number');
+        }
+        if (partial.takeProfitPercent < 0 || partial.takeProfitPercent > 1000) {
+            throw new Error('takeProfitPercent must be between 0 and 1000');
+        }
+        next.takeProfitPercent = partial.takeProfitPercent;
     }
     saveConfig(next);
     return next;

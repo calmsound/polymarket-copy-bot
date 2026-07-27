@@ -1,8 +1,25 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 
 export default function BotToggle({ botStatus, onStatusChange, apiBase }) {
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+
+  // ── SL/TP Config State ──────────────────────────────────────────────
+  const [slPct, setSlPct] = useState('')
+  const [tpPct, setTpPct] = useState('')
+  const [configSaving, setConfigSaving] = useState(false)
+  const [configResult, setConfigResult] = useState(null)
+
+  // Load current config on mount
+  useEffect(() => {
+    fetch(`${apiBase}/api/config`)
+      .then(r => r.json())
+      .then(cfg => {
+        if (cfg.stopLossPercent != null) setSlPct(String(cfg.stopLossPercent))
+        if (cfg.takeProfitPercent != null) setTpPct(String(cfg.takeProfitPercent))
+      })
+      .catch(() => {})
+  }, [apiBase])
 
   // ── Manual Trade State ────────────────────────────────────────────────
   const [buySlug, setBuySlug] = useState('')
@@ -39,6 +56,29 @@ export default function BotToggle({ botStatus, onStatusChange, apiBase }) {
       setErrorMsg(`Failed to ${isRunning ? 'stop' : 'start'} bot`)
     } finally {
       setLoading(false)
+    }
+  }
+
+  // ── SL/TP Config Save ──────────────────────────────────────────────
+
+  const handleSaveSLTP = async () => {
+    setConfigSaving(true)
+    setConfigResult(null)
+    const body = {}
+    if (slPct !== '') body.stopLossPercent = parseFloat(slPct) || 0
+    if (tpPct !== '') body.takeProfitPercent = parseFloat(tpPct) || 0
+    try {
+      const res = await fetch(`${apiBase}/api/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const data = await res.json()
+      setConfigResult(data.ok ? 'ok' : data.error)
+    } catch (err) {
+      setConfigResult(err.message)
+    } finally {
+      setConfigSaving(false)
     }
   }
 
@@ -140,6 +180,61 @@ export default function BotToggle({ botStatus, onStatusChange, apiBase }) {
       {errorMsg && (
         <p className="text-xs text-red-400">⚠ {errorMsg}</p>
       )}
+
+      <hr className="border-[#1f1f1f]" />
+
+      {/* ── SL/TP Config ─────────────────────────────────────────────── */}
+      <div>
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-[10px] font-bold text-[#ffd700] uppercase tracking-wider">Stop-Loss / Take-Profit</span>
+        </div>
+        <div className="flex items-end gap-2">
+          <div className="w-28">
+            <label className={labelClass}>Stop-Loss %</label>
+            <input
+              className={inputClass}
+              type="number"
+              step="1"
+              min="0"
+              max="100"
+              placeholder="0 = off"
+              value={slPct}
+              onChange={(e) => setSlPct(e.target.value)}
+            />
+          </div>
+          <div className="w-28">
+            <label className={labelClass}>Take-Profit %</label>
+            <input
+              className={inputClass}
+              type="number"
+              step="1"
+              min="0"
+              max="1000"
+              placeholder="0 = off"
+              value={tpPct}
+              onChange={(e) => setTpPct(e.target.value)}
+            />
+          </div>
+          <button
+            onClick={handleSaveSLTP}
+            disabled={configSaving}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all duration-200 border bg-[#ffd700]/10 border-[#ffd700]/30 text-[#ffd700] hover:bg-[#ffd700]/20 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {configSaving ? (
+              <svg className="animate-spin h-3 w-3" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+              </svg>
+            ) : null}
+            SAVE
+          </button>
+          {configResult && (
+            <span className={`text-[10px] font-mono ${configResult === 'ok' ? 'text-[#00c853]' : 'text-red-400'}`}>
+              {configResult === 'ok' ? '✓ Saved' : `✗ ${configResult.slice(0, 60)}`}
+            </span>
+          )}
+        </div>
+      </div>
 
       <hr className="border-[#1f1f1f]" />
 

@@ -60,4 +60,14 @@ export interface PositionEntry {
     [key: string]: unknown;
 }
 export declare function fetchOurPositions(): PositionEntry[];
+/**
+ * Fetch the current price for a market outcome.
+ * Returns a value between 0 and 1 (cents per share), or null on failure.
+ */
+export interface PriceResult {
+    price: number;
+    market_slug: string;
+    outcome?: string;
+}
+export declare function fetchMarketPrice(marketSlug: string): number | null;
 //# sourceMappingURL=bullpen.d.ts.map

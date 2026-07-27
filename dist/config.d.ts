@@ -2,6 +2,10 @@
 export interface Config {
     /** USD amount per copied trade */
     copyAmountUsd: number;
+    /** Stop-loss trigger: auto-sell when price drops this % below cost basis (0 = disabled) */
+    stopLossPercent: number;
+    /** Take-profit trigger: auto-sell when price rises this % above cost basis (0 = disabled) */
+    takeProfitPercent: number;
 }
 /**
  * Parse CLI args for `--amount <N>`.

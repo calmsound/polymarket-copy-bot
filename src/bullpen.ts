@@ -231,3 +231,28 @@ export function fetchOurPositions(): PositionEntry[] {
     return [];
   }
 }
+
+// ─── Market Price ──────────────────────────────────────────────────────────
+
+/**
+ * Fetch the current price for a market outcome.
+ * Returns a value between 0 and 1 (cents per share), or null on failure.
+ */
+export interface PriceResult {
+  price: number;
+  market_slug: string;
+  outcome?: string;
+}
+
+export function fetchMarketPrice(marketSlug: string): number | null {
+  try {
+    const result = runBullpen('polymarket', 'price', marketSlug);
+    const data = result as PriceResult;
+    if (data && typeof data.price === 'number') {
+      return data.price;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

@@ -12,6 +12,7 @@ exports.executeBuy = executeBuy;
 exports.executeSell = executeSell;
 exports.executeRedeem = executeRedeem;
 exports.fetchOurPositions = fetchOurPositions;
+exports.fetchMarketPrice = fetchMarketPrice;
 const child_process_1 = require("child_process");
 const BULLPEN_BIN = '/opt/homebrew/bin/bullpen';
 /** Shared options for all execSync calls */
@@ -171,6 +172,19 @@ function fetchOurPositions() {
     }
     catch {
         return [];
+    }
+}
+function fetchMarketPrice(marketSlug) {
+    try {
+        const result = runBullpen('polymarket', 'price', marketSlug);
+        const data = result;
+        if (data && typeof data.price === 'number') {
+            return data.price;
+        }
+        return null;
+    }
+    catch {
+        return null;
     }
 }
 //# sourceMappingURL=bullpen.js.map

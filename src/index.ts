@@ -125,7 +125,7 @@ class CopyBot {
     console.log(`Started at: ${new Date().toISOString()}`);
     console.log(`Mode: ${PAPER_MODE ? '📄 PAPER (simulated)' : '💰 REAL'}`);
     console.log(`Poll interval: ${POLL_INTERVAL_MS / 1000}s`);
-    console.log(`Copy amount: $${this.config.copyAmountUsd}\n`);
+    console.log(`Copy amount: $${this.config.copyAmountUsd}${this.config.stopLossPercent ? `, SL: ${this.config.stopLossPercent}%` : ''}${this.config.takeProfitPercent ? `, TP: ${this.config.takeProfitPercent}%` : ''}\n`);
 
     // 1. Fetch leaderboard
     console.log('[init] Fetching top Polymarket traders by P&L...');
@@ -228,6 +228,9 @@ class CopyBot {
           await this.handleSellTrade(marketSlug, outcome, sizeUsd, shares, traderAddr, tradeTimestamp);
         }
       }
+
+      // Check stop-loss / take-profit thresholds for open positions
+      this.checkStopLossTakeProfit();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`[poll] Error: ${msg}`);
@@ -387,7 +390,86 @@ class CopyBot {
     store.addTrade(this.db, record);
   }
 
-  // ── Auto-Redeem ───────────────────────────────────────────────────────────
+  // ── Stop-Loss / Take-Profit Check ──────────────────────────────────────
+
+  /**
+   * Check each tracked position against SL/TP thresholds.
+   * Called from poll() after processing feed trades.
+   * Skips positions where price info is unavailable.
+   */
+  private checkStopLossTakeProfit(): void {
+    const slPct = this.config.stopLossPercent;
+    const tpPct = this.config.takeProfitPercent;
+
+    // Skip if both are disabled
+    if ((!slPct || slPct <= 0) && (!tpPct || tpPct <= 0)) return;
+
+    for (const pos of this.db.positions) {
+      if (pos.shares <= 0) continue;
+      if (!pos.costBasisUsd || pos.costBasisUsd <= 0) continue;
+
+      const costPerShare = pos.costBasisUsd / pos.shares;
+      if (costPerShare <= 0) continue;
+
+      const currentPrice = bp.fetchMarketPrice(pos.marketSlug);
+      if (currentPrice === null || currentPrice <= 0) {
+        console.log(`  [sl/tp] ⚠ Can't fetch price for ${pos.marketSlug} — skipping`);
+        continue;
+      }
+
+      const changePct = ((currentPrice - costPerShare) / costPerShare) * 100;
+      const actionLog: string[] = [];
+
+      // Check stop-loss
+      if (slPct && slPct > 0 && changePct <= -slPct) {
+        actionLog.push(`SL hit (${changePct.toFixed(1)}% ≤ -${slPct}%)`);
+      }
+
+      // Check take-profit
+      if (tpPct && tpPct > 0 && changePct >= tpPct) {
+        actionLog.push(`TP hit (${changePct.toFixed(1)}% ≥ ${tpPct}%)`);
+      }
+
+      if (actionLog.length === 0) continue;
+
+      console.log(`  [sl/tp] 🔔 ${pos.marketSlug} ${pos.outcome}: ${actionLog.join(' + ')}`);
+      console.log(`    Cost/share: $${costPerShare.toFixed(4)}, Current: $${currentPrice.toFixed(4)}, Change: ${changePct.toFixed(1)}%`);
+      console.log(`  → Auto-selling ${pos.shares} shares`);
+
+      const result = bp.executeSell(pos.marketSlug, pos.outcome, pos.shares);
+
+      const triggerType = actionLog.includes('SL') && actionLog.includes('TP')
+        ? 'sl+tp'
+        : actionLog.includes('SL') ? 'stop-loss' : 'take-profit';
+
+      store.addTrade(this.db, {
+        id: genId(),
+        copiedAt: new Date().toISOString(),
+        traderAddress: 'system',
+        traderDisplayName: triggerType,
+        marketSlug: pos.marketSlug,
+        outcome: pos.outcome,
+        originalSide: 'sell',
+        originalSizeUsd: 0,
+        originalShares: pos.shares,
+        originalTimestamp: new Date().toISOString(),
+        ourAction: result.success ? 'sell' : 'skip',
+        ourShares: pos.shares,
+        success: result.success,
+        txData: result.data,
+        error: result.error,
+      });
+
+      if (result.success) {
+        const pnl = (currentPrice * pos.shares) - pos.costBasisUsd;
+        console.log(`  ✓ Auto-sell ${pos.shares} shares of ${pos.marketSlug} | PnL: $${pnl.toFixed(2)}`);
+        store.removePosition(this.db, pos.marketSlug, pos.outcome);
+      } else {
+        console.error(`  ✗ Auto-sell failed for ${pos.marketSlug}: ${(result.error || 'unknown').slice(0, 200)}`);
+        this.db.state.totalErrors++;
+      }
+    }
+  }
 
   async redeemWinning(): Promise<void> {
     console.log(`[redeem] Checking for winning positions to redeem...`);
@@ -492,7 +574,10 @@ class CopyBot {
       this.redeemWinning().catch((err) => console.error('[bot] Redeem error:', err));
     }, REDEEM_INTERVAL_MS);
 
-    console.log(`\n[bot] Running — polling every ${POLL_INTERVAL_MS / 1000}s, redeem every ${REDEEM_INTERVAL_MS / 60_000}min`);
+    let runningMsg = `\n[bot] Running — polling every ${POLL_INTERVAL_MS / 1000}s, redeem every ${REDEEM_INTERVAL_MS / 60_000}min`;
+    if (this.config.stopLossPercent) runningMsg += `, SL @ ${this.config.stopLossPercent}%`;
+    if (this.config.takeProfitPercent) runningMsg += `, TP @ ${this.config.takeProfitPercent}%`;
+    console.log(runningMsg);
     console.log('[bot] Dashboard API at http://localhost:3001\n');
   }
 
