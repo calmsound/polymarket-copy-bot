@@ -17,6 +17,22 @@ export interface Config {
     traderFilters: Record<string, TraderFilter>;
     /** Only copy trades whose market matches this category (default 'all') */
     marketFilter: MarketFilter;
+    /** Primary wallet address for trading */
+    primaryWallet: string | null;
+    /** Fallback wallet address when primary runs out of funds */
+    fallbackWallet: string | null;
+    /** Minimum balance threshold (USD) - auto-switch to fallback when below */
+    minBalanceThreshold: number;
+    /** Telegram bot token (from @BotFather). Empty = disabled. */
+    telegramToken: string;
+    /** Telegram chat ID to send notifications to. Empty = disabled. */
+    telegramChatId: string;
+    /** Scheduled start time (HH:MM, e.g. '09:00') */
+    scheduleStart: string | null;
+    /** Scheduled stop time (HH:MM, e.g. '17:00') */
+    scheduleStop: string | null;
+    /** Enable scheduled start/stop */
+    scheduleEnabled: boolean;
 }
 /**
  * Parse CLI args for `--amount <N>`.

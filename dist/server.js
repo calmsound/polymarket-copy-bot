@@ -27,10 +27,14 @@ function startServer(hooks) {
         const data = hooks.db();
         res.json(data.trades);
     });
-    // GET /api/positions — current positions
+    // GET /api/positions — current positions enriched with price + PnL
     app.get('/api/positions', (_req, res) => {
-        const data = hooks.db();
-        res.json(data.positions);
+        if (hooks.getEnrichedPositions) {
+            res.json(hooks.getEnrichedPositions());
+            return;
+        }
+        // Fallback: raw positions without enrichment
+        res.json(hooks.db().positions);
     });
     // GET /api/status — bot runtime state
     app.get('/api/status', (_req, res) => {
@@ -69,24 +73,25 @@ function startServer(hooks) {
         }
         res.json(hooks.getTrackedTraders());
     });
-    // POST /api/tracked-traders — toggle a trader's enabled state
+    // POST /api/tracked-traders — add or toggle a trader (idempotent)
     app.post('/api/tracked-traders', (req, res) => {
-        if (!hooks.updateTrackedTrader) {
+        if (!hooks.upsertTrackedTrader) {
             res.status(501).json({ ok: false, error: 'tracked-traders endpoint not implemented' });
             return;
         }
-        const { address, enabled } = req.body || {};
+        const { address, enabled, displayName } = req.body || {};
         if (!address || typeof enabled !== 'boolean') {
             res.status(400).json({ ok: false, error: 'body must have address (string) and enabled (boolean)' });
             return;
         }
         try {
-            hooks.updateTrackedTrader(address, enabled);
-            res.json({ ok: true, address, enabled });
+            hooks.upsertTrackedTrader(address, enabled, displayName);
+            const traders = hooks.getTrackedTraders?.() ?? [];
+            res.json({ ok: true, address, enabled, traders });
         }
         catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
-            res.status(404).json({ ok: false, error: msg });
+            res.status(400).json({ ok: false, error: msg });
         }
     });
     // POST /api/bot/start — start the bot
@@ -152,6 +157,35 @@ function startServer(hooks) {
     // GET /api/health — simple health check
     app.get('/api/health', (_req, res) => {
         res.json({ ok: true, uptime: process.uptime() });
+    });
+    // GET /api/wallets — list all available Bullpen wallets
+    app.get('/api/wallets', (_req, res) => {
+        const wallets = (0, bullpen_1.listWallets)();
+        res.json({ wallets });
+    });
+    // GET /api/wallet — get current active wallet
+    app.get('/api/wallet', (_req, res) => {
+        const current = (0, bullpen_1.getCurrentWallet)();
+        let balance = 0;
+        if (current) {
+            balance = (0, bullpen_1.getWalletBalance)(current);
+        }
+        res.json({ current, balance });
+    });
+    // POST /api/wallet — switch to a different wallet
+    app.post('/api/wallet', (req, res) => {
+        const { address } = req.body;
+        if (!address) {
+            res.status(400).json({ ok: false, error: 'Missing required field: address' });
+            return;
+        }
+        const success = (0, bullpen_1.selectWallet)(address);
+        if (success) {
+            res.json({ ok: true, address });
+        }
+        else {
+            res.status(400).json({ ok: false, error: 'Failed to switch wallet' });
+        }
     });
     // GET /api/logs — recent bot log entries
     app.get('/api/logs', (req, res) => {

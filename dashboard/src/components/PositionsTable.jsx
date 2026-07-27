@@ -19,33 +19,33 @@ export default function PositionsTable({ positions, loading }) {
       let aVal, bVal
       switch (sortField) {
         case 'market':
-          aVal = (a.market || a.market_name || a.question || '').toLowerCase()
-          bVal = (b.market || b.market_name || b.question || '').toLowerCase()
+          aVal = (a.marketSlug || '').toLowerCase()
+          bVal = (b.marketSlug || '').toLowerCase()
           break
         case 'side':
-          aVal = (a.side || a.outcome || '').toLowerCase()
-          bVal = (b.side || b.outcome || '').toLowerCase()
+          aVal = (a.outcome || '').toLowerCase()
+          bVal = (b.outcome || '').toLowerCase()
           break
         case 'shares':
-          aVal = parseFloat(a.shares || a.size || a.quantity || 0)
-          bVal = parseFloat(b.shares || b.size || b.quantity || 0)
+          aVal = parseFloat(a.shares || 0)
+          bVal = parseFloat(b.shares || 0)
           break
         case 'cost_basis':
-          aVal = parseFloat(a.cost_basis || a.avg_price || a.entry_price || 0)
-          bVal = parseFloat(b.cost_basis || b.avg_price || b.entry_price || 0)
+          aVal = a.shares > 0 ? parseFloat(a.costBasisUsd || 0) / parseFloat(a.shares) : 0
+          bVal = b.shares > 0 ? parseFloat(b.costBasisUsd || 0) / parseFloat(b.shares) : 0
           break
         case 'current_price':
-          aVal = parseFloat(a.current_price || a.last_price || a.market_price || 0)
-          bVal = parseFloat(b.current_price || b.last_price || b.market_price || 0)
+          aVal = parseFloat(a.currentPrice || 0)
+          bVal = parseFloat(b.currentPrice || 0)
           break
         case 'pnl':
-          aVal = parseFloat(a.pnl || a.unrealized_pnl || a.profit_loss || 0)
-          bVal = parseFloat(b.pnl || b.unrealized_pnl || b.profit_loss || 0)
+          aVal = parseFloat(a.unrealizedPnl || 0)
+          bVal = parseFloat(b.unrealizedPnl || 0)
           break
         case 'timestamp':
         default:
-          aVal = new Date(a.timestamp || a.time || a.created_at || a.opened_at || 0).getTime()
-          bVal = new Date(b.timestamp || b.time || b.created_at || b.opened_at || 0).getTime()
+          aVal = new Date(a.openedAt || 0).getTime()
+          bVal = new Date(b.openedAt || 0).getTime()
           break
       }
       if (aVal < bVal) return sortDir === 'asc' ? -1 : 1
@@ -101,15 +101,15 @@ export default function PositionsTable({ positions, loading }) {
 
   // Summary stats
   const totalCostBasis = useMemo(
-    () => positions.reduce((sum, p) => sum + parseFloat(p.cost_basis || p.avg_price || p.entry_price || 0) * parseFloat(p.shares || p.size || p.quantity || 0), 0),
+    () => positions.reduce((sum, p) => sum + parseFloat(p.costBasisUsd || 0), 0),
     [positions]
   )
   const totalUnrealizedPnl = useMemo(
-    () => positions.reduce((sum, p) => sum + parseFloat(p.pnl || p.unrealized_pnl || p.profit_loss || 0), 0),
+    () => positions.reduce((sum, p) => sum + parseFloat(p.unrealizedPnl || 0), 0),
     [positions]
   )
   const totalShares = useMemo(
-    () => positions.reduce((sum, p) => sum + parseFloat(p.shares || p.size || p.quantity || 0), 0),
+    () => positions.reduce((sum, p) => sum + parseFloat(p.shares || 0), 0),
     [positions]
   )
 
@@ -171,7 +171,7 @@ export default function PositionsTable({ positions, loading }) {
             </thead>
             <tbody>
               {sorted.map((p, i) => {
-                const side = (p.side || p.outcome || '').toLowerCase()
+                const side = (p.outcome || '').toLowerCase()
                 const isYes = side === 'yes' || side === 'y' || side === 'buy' || side === 'long'
                 const isNo = side === 'no' || side === 'n' || side === 'sell' || side === 'short'
                 const sideLabel = isYes ? 'YES' : isNo ? 'NO' : side.toUpperCase() || '—'
@@ -181,26 +181,26 @@ export default function PositionsTable({ positions, loading }) {
                     ? 'text-[#ff1744]'
                     : 'text-[#6b7280]'
 
-                const costBasis = parseFloat(p.cost_basis || p.avg_price || p.entry_price || 0)
-                const currentPrice = parseFloat(p.current_price || p.last_price || p.market_price || 0)
-                const pnl = parseFloat(p.pnl || p.unrealized_pnl || p.profit_loss || 0)
-                const shares = parseFloat(p.shares || p.size || p.quantity || 0)
+                const costPerShare = p.shares > 0 ? parseFloat(p.costBasisUsd || 0) / parseFloat(p.shares) : 0
+                const currentPrice = parseFloat(p.currentPrice || 0)
+                const pnl = p.unrealizedPnl == null ? null : parseFloat(p.unrealizedPnl)
+                const shares = parseFloat(p.shares || 0)
 
                 // Highlight rows where position is in profit
-                const isProfitable = pnl > 0
+                const isProfitable = pnl != null && pnl > 0
 
                 return (
                   <tr
-                    key={p.id || p._id || p.position_id || i}
+                    key={p.marketSlug + ':' + p.outcome || i}
                     className={`border-b border-[#1f1f1f]/50 transition-colors ${
                       isProfitable ? 'hover:bg-[#00c853]/[0.02]' : 'hover:bg-white/[0.02]'
                     }`}
                   >
                     <td className="px-4 py-3 font-mono text-xs text-[#6b7280] whitespace-nowrap">
-                      {formatTime(p.timestamp || p.time || p.created_at || p.opened_at)}
+                      {formatTime(p.openedAt)}
                     </td>
-                    <td className="px-4 py-3 text-white/80 truncate max-w-[300px]" title={p.market || p.market_name || p.question}>
-                      {p.market || p.market_name || p.question || '—'}
+                    <td className="px-4 py-3 text-white/80 truncate max-w-[300px]" title={p.marketSlug}>
+                      {p.marketSlug || '—'}
                     </td>
                     <td className={`px-4 py-3 font-mono text-xs font-bold ${sideColor}`}>
                       {sideLabel}
@@ -209,13 +209,13 @@ export default function PositionsTable({ positions, loading }) {
                       {formatShares(shares)}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-right text-white/70">
-                      ${costBasis.toFixed(3)}
+                      ${costPerShare > 0 ? costPerShare.toFixed(3) : '—'}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-right text-white/70">
-                      ${currentPrice > 0 ? currentPrice.toFixed(3) : '—'}
+                      {currentPrice > 0 ? `$${currentPrice.toFixed(3)}` : '—'}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-right">
-                      {formatPnl(pnl)}
+                      {pnl == null ? '—' : formatPnl(pnl)}
                     </td>
                   </tr>
                 )

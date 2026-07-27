@@ -3,5 +3,13 @@
   "stopLossPercent": 0,
   "takeProfitPercent": 0,
   "traderFilters": {},
-  "marketFilter": "all"
+  "marketFilter": "all",
+  "primaryWallet": null,
+  "fallbackWallet": null,
+  "minBalanceThreshold": 10,
+  "telegramToken": "",
+  "telegramChatId": "",
+  "scheduleStart": null,
+  "scheduleStop": null,
+  "scheduleEnabled": false
 }

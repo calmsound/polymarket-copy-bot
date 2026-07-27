@@ -256,3 +256,61 @@ export function fetchMarketPrice(marketSlug: string): number | null {
     return null;
   }
 }
+
+// ─── Wallets ────────────────────────────────────────────────────────────────
+
+export interface WalletInfo {
+  address: string;
+  nickname: string | null;
+  balanceUsd: number;
+}
+
+/** List all available Bullpen wallets */
+export function listWallets(): WalletInfo[] {
+  try {
+    const result = runBullpen('wallet', 'list');
+    const data = result as { wallets?: WalletInfo[] };
+    if (data.wallets) {
+      return data.wallets.map(w => ({
+        address: w.address || '',
+        nickname: w.nickname || null,
+        balanceUsd: typeof w.balanceUsd === 'number' ? w.balanceUsd : 0,
+      }));
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+/** Get current active wallet address */
+export function getCurrentWallet(): string | null {
+  try {
+    const result = runBullpen('wallet', 'current');
+    const data = result as { address?: string };
+    return data.address || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Switch to a different wallet by address */
+export function selectWallet(address: string): boolean {
+  try {
+    runBullpen('wallet', 'select', address);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Get wallet balance in USD */
+export function getWalletBalance(address: string): number {
+  try {
+    const result = runBullpen('wallet', 'balance', address);
+    const data = result as { balanceUsd?: number };
+    return typeof data.balanceUsd === 'number' ? data.balanceUsd : 0;
+  } catch {
+    return 0;
+  }
+}

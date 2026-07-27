@@ -15,6 +15,8 @@ import * as bp from './bullpen';
 import { startServer, type ServerHooks } from './server';
 import * as cfg from './config';
 import { install as installLogger } from './logger';
+import { runBacktest } from './backtest';
+import { setTelegramConfig, sendTelegramMessage, formatTradeMessage } from './telegram';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -33,13 +35,34 @@ bp.setPaperMode(PAPER_MODE);
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Create a deterministic dedup key from a feed trade */
-function tradeKey(t: bp.TrackerFeedTrade): string {
-  const addr = t.address || t.wallet_address || 'unknown';
-  const slug = t.market_slug || 'unknown';
-  const side = t.side || 'unknown';
-  // Prefer tx_hash for dedup, fall back to timestamp+size
-  const id = t.tx_hash || t.id || `${t.timestamp || 'nots'}-${t.size_usd || 0}-${t.shares || 0}`;
+/**
+ * Create a deterministic dedup key from a feed trade OR a stored CopyTradeRecord.
+ * Single canonical format used by both the constructor (seeding from trades.json)
+ * and the poll loop (incoming feed trades) — same key → same trade → dedup works.
+ */
+function tradeKey(t: {
+  address?: string;
+  wallet_address?: string;
+  traderAddress?: string;
+  market_slug?: string;
+  marketSlug?: string;
+  side?: string;
+  originalSide?: string;
+  tx_hash?: string;
+  id?: string;
+  timestamp?: string;
+  originalTimestamp?: string;
+  size_usd?: number;
+  shares?: number;
+}): string {
+  const addr = t.address || t.wallet_address || t.traderAddress || 'unknown';
+  const slug = t.market_slug || t.marketSlug || 'unknown';
+  const side = (t.side || t.originalSide || 'unknown').toLowerCase();
+  const id =
+    t.tx_hash ||
+    t.id ||
+    t.originalTimestamp ||
+    (t.timestamp ? `ts-${t.timestamp}` : `nots-${t.size_usd || 0}-${t.shares || 0}`);
   return `${addr}:${slug}:${side}:${id}`;
 }
 
@@ -82,16 +105,23 @@ class CopyBot {
   private lastRedeemAt = 0;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private redeemTimer: ReturnType<typeof setInterval> | null = null;
+  private currentWallet: string | null = null;
+  private walletSwitchedAt: string | null = null;
+  private scheduleTimer: ReturnType<typeof setInterval> | null = null;
+  private lastScheduleCheck: string | null = null;
 
   constructor() {
     this.db = store.readDatabase();
-    // Seed processed trades set from existing records
+    // Seed processed trades set from existing records using canonical tradeKey()
     for (const t of this.db.trades) {
-      const key = `${t.traderAddress}:${t.marketSlug}:${t.originalSide}:${t.originalTimestamp}`;
-      this.processedTrades.add(key);
+      this.processedTrades.add(tradeKey(t));
     }
     // Load config from disk; CLI --amount override applied in start()
     this.config = cfg.loadConfig();
+    // Initialize current wallet from config
+    this.currentWallet = this.config.primaryWallet;
+    // Initialize telegram config
+    setTelegramConfig(this.config.telegramToken, this.config.telegramChatId);
   }
 
   /** Read-only accessor for current config */
@@ -133,12 +163,171 @@ class CopyBot {
   }
 
   /**
+   * Add a new trader (or update existing) — registers with bullpen tracker,
+   * pushes to trackedAddresses, creates/updates the filter entry.
+   * Idempotent: safe to call on existing trader (just refreshes filter).
+   */
+  upsertTrackedTrader(address: string, enabled: boolean, displayName?: string): void {
+    if (!address || !address.startsWith('0x') || address.length !== 42) {
+      throw new Error('Invalid address: must be 0x-prefixed 42-char hex');
+    }
+    const name = displayName || address.slice(0, 10);
+    // Idempotent — addTrackerAddress swallows already-tracked errors
+    bp.addTrackerAddress(address, name);
+    if (!this.db.state.trackedAddresses.includes(address)) {
+      this.db.state.trackedAddresses.push(address);
+      this.save();
+    }
+    const filters = { ...this.config.traderFilters };
+    filters[address] = {
+      enabled,
+      displayName: filters[address]?.displayName || name,
+    };
+    this.config = cfg.updateConfig(this.config, { traderFilters: filters });
+    console.log(`[config] Trader ${address.slice(0, 10)}… ${enabled ? 'enabled' : 'disabled'} (filter upserted)`);
+  }
+
+  /**
    * Update config in memory and persist to disk.
    * Returns the new config. Throws on validation failure.
    */
   updateConfig(partial: Partial<cfg.Config>): cfg.Config {
     this.config = cfg.updateConfig(this.config, partial);
+    // If primary/fallback wallet changed, update current wallet
+    if (partial.primaryWallet !== undefined && this.currentWallet === this.config.primaryWallet) {
+      this.currentWallet = partial.primaryWallet;
+    }
+    // If telegram config changed, update the telegram module
+    if (partial.telegramToken !== undefined || partial.telegramChatId !== undefined) {
+      setTelegramConfig(this.config.telegramToken, this.config.telegramChatId);
+    }
     return this.config;
+  }
+
+  /** Get current active wallet */
+  getCurrentWallet(): string | null {
+    return this.currentWallet;
+  }
+
+  /**
+   * Enrich each position with current market price + unrealized PnL.
+   * Returns a new array — does not mutate the DB. Positions whose price
+   * cannot be fetched get currentPrice: null and unrealizedPnl: null.
+   */
+  getEnrichedPositions(): Array<store.PositionRecord & { currentPrice: number | null; unrealizedPnl: number | null }> {
+    return this.db.positions.map((pos) => {
+      const currentPrice = bp.fetchMarketPrice(pos.marketSlug);
+      let unrealizedPnl: number | null = null;
+      if (currentPrice !== null && pos.shares > 0 && pos.costBasisUsd > 0) {
+        unrealizedPnl = currentPrice * pos.shares - pos.costBasisUsd;
+      }
+      return { ...pos, currentPrice, unrealizedPnl };
+    });
+  }
+
+  /**
+   * Check wallet balance and auto-switch to fallback if needed.
+   * Returns true if we can proceed with trading, false if no wallet available.
+   */
+  private async checkAndSwitchWallet(): Promise<boolean> {
+    const { primaryWallet, fallbackWallet, minBalanceThreshold, copyAmountUsd } = this.config;
+
+    // If no multi-wallet config, just use primary if set
+    if (!primaryWallet && !fallbackWallet) {
+      this.currentWallet = primaryWallet;
+      return primaryWallet !== null;
+    }
+
+    // Start with primary wallet
+    const walletToCheck = this.currentWallet || primaryWallet;
+
+    if (!walletToCheck) {
+      console.log('[wallet] No wallet configured');
+      return false;
+    }
+
+    // Get current balance
+    const balance = bp.getWalletBalance(walletToCheck);
+    console.log(`[wallet] Current: ${walletToCheck.slice(0, 10)}... Balance: $${balance.toFixed(2)}`);
+
+    // Check if we need to switch
+    const threshold = Math.max(minBalanceThreshold, copyAmountUsd * 2);
+
+    if (balance < threshold) {
+      // Try to switch to fallback
+      if (fallbackWallet && fallbackWallet !== walletToCheck) {
+        console.log(`[wallet] Primary wallet low ($${balance.toFixed(2)} < $${threshold}), switching to fallback...`);
+        const success = bp.selectWallet(fallbackWallet);
+        if (success) {
+          this.currentWallet = fallbackWallet;
+          this.walletSwitchedAt = new Date().toISOString();
+          console.log(`[wallet] ✓ Switched to fallback: ${fallbackWallet.slice(0, 10)}...`);
+          return true;
+        } else {
+          console.error(`[wallet] ✗ Failed to switch to fallback wallet`);
+        }
+      }
+      // No fallback or switch failed
+      console.warn(`[wallet] ⚠ Wallet ${walletToCheck.slice(0, 10)}... low balance ($${balance.toFixed(2)}), may fail trades`);
+      return balance >= copyAmountUsd;
+    }
+
+    // Ensure primary is selected if we're on fallback
+    if (primaryWallet && this.currentWallet === fallbackWallet && balance >= threshold * 2) {
+      const primaryBalance = bp.getWalletBalance(primaryWallet);
+      if (primaryBalance >= threshold * 2) {
+        console.log(`[wallet] Primary wallet recovered ($${primaryBalance.toFixed(2)}), switching back...`);
+        bp.selectWallet(primaryWallet);
+        this.currentWallet = primaryWallet;
+        console.log(`[wallet] ✓ Switched back to primary: ${primaryWallet.slice(0, 10)}...`);
+      }
+    }
+
+    return true;
+  }
+
+  /**
+   * Check schedule and start/stop bot accordingly.
+   * Runs every minute when schedule is enabled.
+   */
+  private checkSchedule(): void {
+    const { scheduleEnabled, scheduleStart, scheduleStop } = this.config;
+    const now = new Date();
+    const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+    // Only log once per minute to avoid spam
+    if (currentTime === this.lastScheduleCheck) return;
+    this.lastScheduleCheck = currentTime;
+
+    if (!scheduleEnabled || !scheduleStart || !scheduleStop) {
+      return;
+    }
+
+    // Parse times
+    const startMins = parseInt(scheduleStart.split(':')[0]) * 60 + parseInt(scheduleStart.split(':')[1]);
+    const stopMins = parseInt(scheduleStop.split(':')[0]) * 60 + parseInt(scheduleStop.split(':')[1]);
+    const currentMins = now.getHours() * 60 + now.getMinutes();
+
+    const shouldBeRunning = currentMins >= startMins && currentMins < stopMins;
+    const isRunning = this.db.state.status === 'running';
+
+    if (shouldBeRunning && !isRunning) {
+      console.log(`[schedule] 🟢 Schedule trigger: ${currentTime} is within ${scheduleStart}-${scheduleStop}, starting bot...`);
+      this.db.state.status = 'running';
+      this.db.state.totalErrors = 0;
+      this.save();
+      this.pollTimer = setInterval(() => {
+        this.poll().catch((err) => console.error('[bot] Poll error:', err));
+      }, POLL_INTERVAL_MS);
+      this.redeemTimer = setInterval(() => {
+        this.redeemWinning().catch((err) => console.error('[bot] Redeem error:', err));
+      }, REDEEM_INTERVAL_MS);
+      console.log('[schedule] ✓ Bot started by schedule');
+    } else if (!shouldBeRunning && isRunning) {
+      console.log(`[schedule] 🔴 Schedule trigger: ${currentTime} is outside ${scheduleStart}-${scheduleStop}, stopping bot...`);
+      this.stop();
+      console.log('[schedule] ✓ Bot stopped by schedule');
+    }
   }
   private isPolling = false; // Mutex guard
 
@@ -318,7 +507,15 @@ class CopyBot {
   ): Promise<void> {
     // Execute the buy at configured amount using bullpen
     const copyAmount = this.config.copyAmountUsd;
-    console.log(`  → Copying BUY: ${marketSlug} ${outcome} $${copyAmount}`);
+
+    // Check wallet balance and switch if needed before trading
+    const canTrade = await this.checkAndSwitchWallet();
+    if (!canTrade) {
+      console.log(`  → Skipping BUY: no available wallet with sufficient balance`);
+      return;
+    }
+
+    console.log(`  → Copying BUY: ${marketSlug} ${outcome} $${copyAmount} (wallet: ${this.currentWallet?.slice(0, 10) || 'default'}...)`);
     const result = bp.executeBuy(marketSlug, outcome, copyAmount);
 
     const record: store.CopyTradeRecord = {
@@ -344,6 +541,10 @@ class CopyBot {
       this.db.state.totalErrors++;
     } else {
       console.log(`  ✓ BUY executed: $${copyAmount} of ${marketSlug} ${outcome}`);
+      // Send Telegram notification
+      sendTelegramMessage(
+        formatTradeMessage('buy', marketSlug, outcome, copyAmount, true)
+      );
       // Update our position — try to extract shares from the result
       let ourShares = 0;
       if (result.data) {
@@ -438,6 +639,10 @@ class CopyBot {
       this.db.state.totalErrors++;
     } else {
       console.log(`  ✓ SELL executed: ${sharesToSell} shares of ${marketSlug} ${outcome}`);
+      // Send Telegram notification
+      sendTelegramMessage(
+        formatTradeMessage('sell', marketSlug, outcome, sharesToSell, true)
+      );
       // Update position: reduce shares
       const remaining = Math.max(0, position.shares - sharesToSell);
       if (remaining <= 0.01) {
@@ -528,6 +733,11 @@ class CopyBot {
       if (result.success) {
         const pnl = (currentPrice * pos.shares) - pos.costBasisUsd;
         console.log(`  ✓ Auto-sell ${pos.shares} shares of ${pos.marketSlug} | PnL: $${pnl.toFixed(2)}`);
+        // Send Telegram notification for SL/TP
+        const tgSide = triggerType as 'stop-loss' | 'take-profit' | 'sl+tp';
+        sendTelegramMessage(
+          formatTradeMessage(tgSide, pos.marketSlug, pos.outcome, pos.shares, true, undefined, pnl)
+        );
         store.removePosition(this.db, pos.marketSlug, pos.outcome);
       } else {
         console.error(`  ✗ Auto-sell failed for ${pos.marketSlug}: ${(result.error || 'unknown').slice(0, 200)}`);
@@ -601,8 +811,10 @@ class CopyBot {
       onStop: () => { this.stop(); },
       getConfig: () => this.getConfig(),
       onConfigUpdate: (partial) => this.updateConfig(partial),
+      getEnrichedPositions: () => this.getEnrichedPositions(),
       getTrackedTraders: () => this.getTrackedTraders(),
       updateTrackedTrader: (address, enabled) => this.updateTrackedTrader(address, enabled),
+      upsertTrackedTrader: (address, enabled, displayName) => this.upsertTrackedTrader(address, enabled, displayName),
       onTrade: (trade) => {
         this.db.state.totalTradesCopied++;
         store.addTrade(this.db, {
@@ -624,6 +836,7 @@ class CopyBot {
         });
         this.save();
       },
+      getCurrentWallet: () => this.getCurrentWallet(),
     };
     startServer(hooks);
 
@@ -641,9 +854,19 @@ class CopyBot {
       this.redeemWinning().catch((err) => console.error('[bot] Redeem error:', err));
     }, REDEEM_INTERVAL_MS);
 
+    // Schedule start/stop check (every minute)
+    this.scheduleTimer = setInterval(() => {
+      this.checkSchedule();
+    }, 60_000);
+    // Run immediately on startup
+    this.checkSchedule();
+
     let runningMsg = `\n[bot] Running — polling every ${POLL_INTERVAL_MS / 1000}s, redeem every ${REDEEM_INTERVAL_MS / 60_000}min`;
     if (this.config.stopLossPercent) runningMsg += `, SL @ ${this.config.stopLossPercent}%`;
     if (this.config.takeProfitPercent) runningMsg += `, TP @ ${this.config.takeProfitPercent}%`;
+    if (this.config.scheduleEnabled && this.config.scheduleStart && this.config.scheduleStop) {
+      runningMsg += `, schedule ${this.config.scheduleStart}-${this.config.scheduleStop}`;
+    }
     console.log(runningMsg);
     console.log('[bot] Dashboard API at http://localhost:3001\n');
   }
@@ -682,6 +905,20 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (reason) => {
   console.error('[bot] Unhandled rejection:', reason);
 });
+
+// ─── Backtest Mode ─────────────────────────────────────────────────────────────
+//
+// If --backtest is passed, replay historical trades from trades.json,
+// calculate performance metrics, write backtest-results.json, and exit.
+
+const BACKTEST_MODE = process.argv.includes('--backtest');
+
+if (BACKTEST_MODE) {
+  installLogger();
+  runBacktest();
+  console.log('[backtest] ✅ Results written to backtest-results.json\n');
+  process.exit(0);
+}
 
 // Install log buffer (captures console output for /api/logs)
 installLogger();

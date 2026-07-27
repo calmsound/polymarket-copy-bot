@@ -8,19 +8,19 @@ export default function TraderDashboard({ traders, trades, loading }) {
 
     return traders.map(trader => {
       const address = trader.address
-      const traderTrades = trades.filter(t => 
-        (t.copied_from || t.trader || t.from_address || '') === address
-      )
+      const traderTrades = trades.filter(t => t.traderAddress === address)
 
       const wins = traderTrades.filter(t => t.success === true).length
       const losses = traderTrades.filter(t => t.success === false).length
       const total = wins + losses
       const winRate = total > 0 ? (wins / total) * 100 : 0
 
-      // P&L from trades
-      const pnl = traderTrades.reduce((sum, t) => 
-        sum + parseFloat(t.pnl || t.profit_loss || 0), 0
-      )
+      // P&L with success-field proxy (real pnl field not always present)
+      const pnl = traderTrades.reduce((sum, t) => {
+        if (t.pnl != null) return sum + parseFloat(t.pnl)
+        if (t.profit_loss != null) return sum + parseFloat(t.profit_loss)
+        return sum + (t.success === true ? 1 : t.success === false ? -1 : 0)
+      }, 0)
 
       // Recent trades (last 24h)
       const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000

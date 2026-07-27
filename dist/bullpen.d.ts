@@ -70,4 +70,17 @@ export interface PriceResult {
     outcome?: string;
 }
 export declare function fetchMarketPrice(marketSlug: string): number | null;
+export interface WalletInfo {
+    address: string;
+    nickname: string | null;
+    balanceUsd: number;
+}
+/** List all available Bullpen wallets */
+export declare function listWallets(): WalletInfo[];
+/** Get current active wallet address */
+export declare function getCurrentWallet(): string | null;
+/** Switch to a different wallet by address */
+export declare function selectWallet(address: string): boolean;
+/** Get wallet balance in USD */
+export declare function getWalletBalance(address: string): number;
 //# sourceMappingURL=bullpen.d.ts.map

@@ -53,6 +53,14 @@ function defaultConfig() {
         takeProfitPercent: 0,
         traderFilters: {},
         marketFilter: 'all',
+        primaryWallet: null,
+        fallbackWallet: null,
+        minBalanceThreshold: 10,
+        telegramToken: '',
+        telegramChatId: '',
+        scheduleStart: null,
+        scheduleStop: null,
+        scheduleEnabled: false,
     };
 }
 /**
@@ -93,7 +101,17 @@ function loadConfig() {
         const marketFilter = parsed.marketFilter === 'all' || parsed.marketFilter === 'crypto' || parsed.marketFilter === 'weather'
             ? parsed.marketFilter
             : defaults.marketFilter;
-        return { copyAmountUsd, stopLossPercent, takeProfitPercent, traderFilters, marketFilter };
+        const primaryWallet = typeof parsed.primaryWallet === 'string' ? parsed.primaryWallet : defaults.primaryWallet;
+        const fallbackWallet = typeof parsed.fallbackWallet === 'string' ? parsed.fallbackWallet : defaults.fallbackWallet;
+        const minBalanceThreshold = typeof parsed.minBalanceThreshold === 'number' && parsed.minBalanceThreshold >= 0
+            ? parsed.minBalanceThreshold
+            : defaults.minBalanceThreshold;
+        const telegramToken = typeof parsed.telegramToken === 'string' ? parsed.telegramToken : defaults.telegramToken;
+        const telegramChatId = typeof parsed.telegramChatId === 'string' ? parsed.telegramChatId : defaults.telegramChatId;
+        const scheduleStart = typeof parsed.scheduleStart === 'string' && /^\d{2}:\d{2}$/.test(parsed.scheduleStart) ? parsed.scheduleStart : defaults.scheduleStart;
+        const scheduleStop = typeof parsed.scheduleStop === 'string' && /^\d{2}:\d{2}$/.test(parsed.scheduleStop) ? parsed.scheduleStop : defaults.scheduleStop;
+        const scheduleEnabled = typeof parsed.scheduleEnabled === 'boolean' ? parsed.scheduleEnabled : defaults.scheduleEnabled;
+        return { copyAmountUsd, stopLossPercent, takeProfitPercent, traderFilters, marketFilter, primaryWallet, fallbackWallet, minBalanceThreshold, telegramToken, telegramChatId, scheduleStart, scheduleStop, scheduleEnabled };
     }
     catch {
         return defaultConfig();
@@ -146,6 +164,66 @@ function updateConfig(current, partial) {
             throw new Error("marketFilter must be 'all', 'crypto', or 'weather'");
         }
         next.marketFilter = partial.marketFilter;
+    }
+    if (partial.primaryWallet !== undefined) {
+        if (partial.primaryWallet !== null && typeof partial.primaryWallet !== 'string') {
+            throw new Error('primaryWallet must be a string or null');
+        }
+        if (partial.primaryWallet !== null && !partial.primaryWallet.startsWith('0x')) {
+            throw new Error('primaryWallet must be a valid Ethereum address (0x...)');
+        }
+        next.primaryWallet = partial.primaryWallet;
+    }
+    if (partial.fallbackWallet !== undefined) {
+        if (partial.fallbackWallet !== null && typeof partial.fallbackWallet !== 'string') {
+            throw new Error('fallbackWallet must be a string or null');
+        }
+        if (partial.fallbackWallet !== null && !partial.fallbackWallet.startsWith('0x')) {
+            throw new Error('fallbackWallet must be a valid Ethereum address (0x...)');
+        }
+        next.fallbackWallet = partial.fallbackWallet;
+    }
+    if (partial.minBalanceThreshold !== undefined) {
+        if (typeof partial.minBalanceThreshold !== 'number' || partial.minBalanceThreshold < 0) {
+            throw new Error('minBalanceThreshold must be a non-negative number');
+        }
+        next.minBalanceThreshold = partial.minBalanceThreshold;
+    }
+    if (partial.telegramToken !== undefined) {
+        if (typeof partial.telegramToken !== 'string') {
+            throw new Error('telegramToken must be a string');
+        }
+        next.telegramToken = partial.telegramToken;
+    }
+    if (partial.telegramChatId !== undefined) {
+        if (typeof partial.telegramChatId !== 'string') {
+            throw new Error('telegramChatId must be a string');
+        }
+        next.telegramChatId = partial.telegramChatId;
+    }
+    if (partial.scheduleStart !== undefined) {
+        if (partial.scheduleStart !== null && typeof partial.scheduleStart !== 'string') {
+            throw new Error('scheduleStart must be a string or null');
+        }
+        if (partial.scheduleStart !== null && !/^\d{2}:\d{2}$/.test(partial.scheduleStart)) {
+            throw new Error('scheduleStart must be in HH:MM format (e.g. "09:00")');
+        }
+        next.scheduleStart = partial.scheduleStart;
+    }
+    if (partial.scheduleStop !== undefined) {
+        if (partial.scheduleStop !== null && typeof partial.scheduleStop !== 'string') {
+            throw new Error('scheduleStop must be a string or null');
+        }
+        if (partial.scheduleStop !== null && !/^\d{2}:\d{2}$/.test(partial.scheduleStop)) {
+            throw new Error('scheduleStop must be in HH:MM format (e.g. "17:00")');
+        }
+        next.scheduleStop = partial.scheduleStop;
+    }
+    if (partial.scheduleEnabled !== undefined) {
+        if (typeof partial.scheduleEnabled !== 'boolean') {
+            throw new Error('scheduleEnabled must be a boolean');
+        }
+        next.scheduleEnabled = partial.scheduleEnabled;
     }
     saveConfig(next);
     return next;

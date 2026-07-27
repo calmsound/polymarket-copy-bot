@@ -139,10 +139,14 @@ export default function App() {
 
   const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000
   const recentTrades = trades.filter(t => {
-    const ts = t.timestamp || t.time || t.created_at || 0
+    const ts = t.copiedAt || 0
     return new Date(ts).getTime() > oneDayAgo
   })
-  const pnl24h = recentTrades.reduce((sum, t) => sum + (t.pnl || t.profit_loss || 0), 0)
+  const pnl24h = recentTrades.reduce((sum, t) => {
+    if (t.pnl != null) return sum + (t.pnl || 0)
+    if (t.profit_loss != null) return sum + (t.profit_loss || 0)
+    return sum + (t.success === true ? 1 : t.success === false ? -1 : 0)
+  }, 0)
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-[#e0e0e0]">

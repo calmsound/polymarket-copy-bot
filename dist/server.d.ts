@@ -23,6 +23,22 @@ export interface ServerHooks {
     }>;
     /** Toggle a trader's enabled state. Throws if address not found. */
     updateTrackedTrader?: (address: string, enabled: boolean) => void;
+    /** Add new trader or update existing (idempotent). */
+    upsertTrackedTrader?: (address: string, enabled: boolean, displayName?: string) => void;
+    /** Get positions enriched with current price + unrealized PnL */
+    getEnrichedPositions?: () => Array<{
+        marketSlug: string;
+        outcome: string;
+        shares: number;
+        costBasisUsd: number;
+        traderAddress: string;
+        openedAt: string;
+        lastUpdated: string;
+        currentPrice: number | null;
+        unrealizedPnl: number | null;
+    }>;
+    /** Get current active wallet */
+    getCurrentWallet?: () => string | null;
 }
 export declare function startServer(hooks: ServerHooks): void;
 //# sourceMappingURL=server.d.ts.map
