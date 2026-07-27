@@ -4,6 +4,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import type { Database } from './store';
 import { isPaperMode, executeBuy, executeSell } from './bullpen';
 import type { Config } from './config';
+import { getLogs, getRecentLogs } from './logger';
 
 export interface ServerHooks {
   db: () => Database;
@@ -165,6 +166,17 @@ export function startServer(hooks: ServerHooks): void {
     res.json({ ok: true, uptime: process.uptime() });
   });
 
+  // GET /api/logs — recent bot log entries
+  app.get('/api/logs', (req: Request, res: Response) => {
+    const limit = Math.min(Math.max(1, Number(req.query.limit) || 50), 500);
+    const level = req.query.level as string | undefined;
+    let entries = getRecentLogs(limit);
+    if (level === 'error' || level === 'warn') {
+      entries = entries.filter(e => e.level === level);
+    }
+    res.json({ entries, total: getLogs().length });
+  });
+
   // POST /api/trade/buy — manual buy trade
   app.post('/api/trade/buy', (req: Request, res: Response) => {
     const { slug, outcome, amount } = req.body;
@@ -232,6 +244,7 @@ export function startServer(hooks: ServerHooks): void {
         config: '/api/config',
         'tracked-traders': '/api/tracked-traders',
         health: '/api/health',
+        logs: '/api/logs',
         start: 'POST /api/bot/start',
         stop: 'POST /api/bot/stop',
         updateConfig: 'POST /api/config',
@@ -254,6 +267,7 @@ export function startServer(hooks: ServerHooks): void {
     console.log(`[server]  POST /api/bot/stop       — stop bot`);
     console.log(`[server]  POST /api/trade/buy      — manual buy trade`);
     console.log(`[server]  POST /api/trade/sell     — manual sell trade`);
+    console.log(`[server]  GET /api/logs            — recent log entries`);
     console.log(`[server]  GET /api/health          — health check`);
   });
 }

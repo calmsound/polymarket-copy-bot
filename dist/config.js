@@ -1,6 +1,6 @@
 "use strict";
 // ─── Bot Configuration ─────────────────────────────────────────────────────────
-// Persists runtime config (copy amount, etc.) to config.json.
+// Persists runtime config (copy amount, market filter, etc.) to config.json.
 // Loaded on startup, hot-reloadable via /api/config.
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -40,6 +40,8 @@ exports.parseAmountArg = parseAmountArg;
 exports.loadConfig = loadConfig;
 exports.saveConfig = saveConfig;
 exports.updateConfig = updateConfig;
+exports.detectMarketType = detectMarketType;
+exports.shouldCopyMarket = shouldCopyMarket;
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const CONFIG_PATH = path.resolve(__dirname, '..', 'config.json');
@@ -50,6 +52,7 @@ function defaultConfig() {
         stopLossPercent: 0,
         takeProfitPercent: 0,
         traderFilters: {},
+        marketFilter: 'all',
     };
 }
 /**
@@ -87,7 +90,10 @@ function loadConfig() {
         const traderFilters = parsed.traderFilters && typeof parsed.traderFilters === 'object'
             ? parsed.traderFilters
             : defaults.traderFilters;
-        return { copyAmountUsd, stopLossPercent, takeProfitPercent, traderFilters };
+        const marketFilter = parsed.marketFilter === 'all' || parsed.marketFilter === 'crypto' || parsed.marketFilter === 'weather'
+            ? parsed.marketFilter
+            : defaults.marketFilter;
+        return { copyAmountUsd, stopLossPercent, takeProfitPercent, traderFilters, marketFilter };
     }
     catch {
         return defaultConfig();
@@ -135,7 +141,58 @@ function updateConfig(current, partial) {
         }
         next.takeProfitPercent = partial.takeProfitPercent;
     }
+    if (partial.marketFilter !== undefined) {
+        if (partial.marketFilter !== 'all' && partial.marketFilter !== 'crypto' && partial.marketFilter !== 'weather') {
+            throw new Error("marketFilter must be 'all', 'crypto', or 'weather'");
+        }
+        next.marketFilter = partial.marketFilter;
+    }
     saveConfig(next);
     return next;
+}
+// ─── Market Type Detection ─────────────────────────────────────────────────────
+/** Keywords (lowercased) that signal a crypto market when present in a slug */
+const CRYPTO_KEYWORDS = [
+    'btc', 'bitcoin', 'eth', 'ethereum', 'crypto', 'sol', 'solana',
+    'bnb', 'xrp', 'doge', 'ada', 'matic', 'usdc', 'usdt', 'stablecoin',
+    'coin', 'token', 'price-pump', 'price-dump', 'halving', 'airdrop',
+];
+/** Keywords (lowercased) that signal a weather market when present in a slug */
+const WEATHER_KEYWORDS = [
+    'weather', 'temperature', 'temp-', 'temp_', 'rain', 'snow', 'storm',
+    'hurricane', 'typhoon', 'tornado', 'flood', 'drought', 'blizzard',
+    'rainfall', 'snowfall', 'heatwave', 'cold-snap', 'climate',
+    'celsius', 'fahrenheit',
+];
+/**
+ * Best-effort market type detection from a Polymarket slug.
+ * Returns 'crypto', 'weather', or null if neither can be inferred.
+ * Crypto keywords are checked first to avoid 'weather' false positives.
+ */
+function detectMarketType(slug) {
+    if (!slug)
+        return null;
+    const lower = slug.toLowerCase();
+    for (const kw of CRYPTO_KEYWORDS) {
+        if (lower.includes(kw))
+            return 'crypto';
+    }
+    for (const kw of WEATHER_KEYWORDS) {
+        if (lower.includes(kw))
+            return 'weather';
+    }
+    return null;
+}
+/**
+ * Decide whether a trade on the given market slug should be copied,
+ * given the active marketFilter. 'all' passes everything; 'crypto' /
+ * 'weather' only pass matching categories; unrecognised slugs pass 'all'
+ * but are blocked for specific filters.
+ */
+function shouldCopyMarket(slug, filter) {
+    if (filter === 'all')
+        return true;
+    const detected = detectMarketType(slug);
+    return detected === filter;
 }
 //# sourceMappingURL=config.js.map

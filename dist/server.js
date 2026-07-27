@@ -7,6 +7,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.startServer = startServer;
 const express_1 = __importDefault(require("express"));
 const bullpen_1 = require("./bullpen");
+const logger_1 = require("./logger");
 function startServer(hooks) {
     const app = (0, express_1.default)();
     app.use(express_1.default.json());
@@ -152,6 +153,16 @@ function startServer(hooks) {
     app.get('/api/health', (_req, res) => {
         res.json({ ok: true, uptime: process.uptime() });
     });
+    // GET /api/logs — recent bot log entries
+    app.get('/api/logs', (req, res) => {
+        const limit = Math.min(Math.max(1, Number(req.query.limit) || 50), 500);
+        const level = req.query.level;
+        let entries = (0, logger_1.getRecentLogs)(limit);
+        if (level === 'error' || level === 'warn') {
+            entries = entries.filter(e => e.level === level);
+        }
+        res.json({ entries, total: (0, logger_1.getLogs)().length });
+    });
     // POST /api/trade/buy — manual buy trade
     app.post('/api/trade/buy', (req, res) => {
         const { slug, outcome, amount } = req.body;
@@ -217,6 +228,7 @@ function startServer(hooks) {
                 config: '/api/config',
                 'tracked-traders': '/api/tracked-traders',
                 health: '/api/health',
+                logs: '/api/logs',
                 start: 'POST /api/bot/start',
                 stop: 'POST /api/bot/stop',
                 updateConfig: 'POST /api/config',
@@ -238,6 +250,7 @@ function startServer(hooks) {
         console.log(`[server]  POST /api/bot/stop       — stop bot`);
         console.log(`[server]  POST /api/trade/buy      — manual buy trade`);
         console.log(`[server]  POST /api/trade/sell     — manual sell trade`);
+        console.log(`[server]  GET /api/logs            — recent log entries`);
         console.log(`[server]  GET /api/health          — health check`);
     });
 }

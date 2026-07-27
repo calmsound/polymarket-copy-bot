@@ -3,6 +3,8 @@ export interface TraderFilter {
     enabled: boolean;
     displayName: string;
 }
+/** Market type filter — only copy trades from matching category */
+export type MarketFilter = 'all' | 'crypto' | 'weather';
 /** Runtime-configurable bot settings */
 export interface Config {
     /** USD amount per copied trade */
@@ -13,6 +15,8 @@ export interface Config {
     takeProfitPercent: number;
     /** Per-trader enable/disable & metadata. Address → filter. */
     traderFilters: Record<string, TraderFilter>;
+    /** Only copy trades whose market matches this category (default 'all') */
+    marketFilter: MarketFilter;
 }
 /**
  * Parse CLI args for `--amount <N>`.
@@ -28,4 +32,17 @@ export declare function saveConfig(cfg: Config): void;
  * Throws if a field is invalid; the existing config is unchanged.
  */
 export declare function updateConfig(current: Config, partial: Partial<Config>): Config;
+/**
+ * Best-effort market type detection from a Polymarket slug.
+ * Returns 'crypto', 'weather', or null if neither can be inferred.
+ * Crypto keywords are checked first to avoid 'weather' false positives.
+ */
+export declare function detectMarketType(slug: string): 'crypto' | 'weather' | null;
+/**
+ * Decide whether a trade on the given market slug should be copied,
+ * given the active marketFilter. 'all' passes everything; 'crypto' /
+ * 'weather' only pass matching categories; unrecognised slugs pass 'all'
+ * but are blocked for specific filters.
+ */
+export declare function shouldCopyMarket(slug: string, filter: MarketFilter): boolean;
 //# sourceMappingURL=config.d.ts.map

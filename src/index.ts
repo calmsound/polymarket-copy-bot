@@ -14,6 +14,7 @@ import * as store from './store';
 import * as bp from './bullpen';
 import { startServer, type ServerHooks } from './server';
 import * as cfg from './config';
+import { install as installLogger } from './logger';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -275,6 +276,12 @@ class CopyBot {
         const filter = this.config.traderFilters[traderAddr];
         if (filter && !filter.enabled) {
           console.log(`  ⏸ Skipping — trader disabled: ${traderAddr.slice(0, 10)}…`);
+          continue;
+        }
+
+        // Apply market-type filter (all / crypto / weather)
+        if (!cfg.shouldCopyMarket(marketSlug, this.config.marketFilter)) {
+          console.log(`  🚫 Skipping ${marketSlug} — marketFilter=${this.config.marketFilter}`);
           continue;
         }
 
@@ -675,6 +682,9 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (reason) => {
   console.error('[bot] Unhandled rejection:', reason);
 });
+
+// Install log buffer (captures console output for /api/logs)
+installLogger();
 
 // Go!
 bot.start().catch((err) => {

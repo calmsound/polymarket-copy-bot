@@ -3,8 +3,10 @@ import PNLCard from './components/PNLCard'
 import WinRateChart from './components/WinRateChart'
 import PositionsTable from './components/PositionsTable'
 import TraderFilter from './components/TraderFilter'
+import TraderDashboard from './components/TraderDashboard'
 import TradeLog from './components/TradeLog'
 import BotToggle from './components/BotToggle'
+import MarketFilter from './components/MarketFilter'
 
 const API_BASE = 'http://localhost:3001'
 
@@ -153,7 +155,8 @@ export default function App() {
             <p className="text-xs text-[#6b7280]">Polymarket Copy Trading</p>
           </div>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
+          <MarketFilter apiBase={API_BASE} />
           {isPaper && (
             <span className="text-xs font-bold px-2 py-1 rounded bg-yellow-500/20 text-yellow-400 border border-yellow-500/40 uppercase tracking-wider">
               📄 Paper Mode
@@ -205,6 +208,9 @@ export default function App() {
             apiBase={API_BASE}
           />
         </div>
+
+        {/* Trader Dashboard — P&L & win rate per trader */}
+        <TraderDashboard traders={trackedTraders} trades={trades} loading={loading} />
 
         {/* Open Positions */}
         <PositionsTable positions={positions} loading={loading} />

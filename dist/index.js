@@ -48,6 +48,7 @@ const store = __importStar(require("./store"));
 const bp = __importStar(require("./bullpen"));
 const server_1 = require("./server");
 const cfg = __importStar(require("./config"));
+const logger_1 = require("./logger");
 // ─── Constants ────────────────────────────────────────────────────────────────
 const POLL_INTERVAL_MS = 30000;
 const REDEEM_INTERVAL_MS = 5 * 60000; // every 5 minutes
@@ -278,6 +279,11 @@ class CopyBot {
                 const filter = this.config.traderFilters[traderAddr];
                 if (filter && !filter.enabled) {
                     console.log(`  ⏸ Skipping — trader disabled: ${traderAddr.slice(0, 10)}…`);
+                    continue;
+                }
+                // Apply market-type filter (all / crypto / weather)
+                if (!cfg.shouldCopyMarket(marketSlug, this.config.marketFilter)) {
+                    console.log(`  🚫 Skipping ${marketSlug} — marketFilter=${this.config.marketFilter}`);
                     continue;
                 }
                 console.log(`  📊 ${side.toUpperCase()} ${marketSlug} | ${outcome} | $${sizeUsd} | ${shares} shares`);
@@ -631,6 +637,8 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (reason) => {
     console.error('[bot] Unhandled rejection:', reason);
 });
+// Install log buffer (captures console output for /api/logs)
+(0, logger_1.install)();
 // Go!
 bot.start().catch((err) => {
     console.error('[bot] Fatal startup error:', err);
