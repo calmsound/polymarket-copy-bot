@@ -1,3 +1,6 @@
 {
-  "copyAmountUsd": 25
+  "copyAmountUsd": 25,
+  "stopLossPercent": 0,
+  "takeProfitPercent": 0,
+  "traderFilters": {}
 }
