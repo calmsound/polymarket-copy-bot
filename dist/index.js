@@ -117,6 +117,8 @@ class CopyBot {
         this.walletSwitchedAt = null;
         this.scheduleTimer = null;
         this.lastScheduleCheck = null;
+        this.onStartCallback = null;
+        this.onStopCallback = null;
         this.isPolling = false; // Mutex guard
         this.db = store.readDatabase();
         // Seed processed trades set from existing records using canonical tradeKey()
@@ -280,6 +282,7 @@ class CopyBot {
     /**
      * Check schedule and start/stop bot accordingly.
      * Runs every minute when schedule is enabled.
+     * Uses onStart/onStop callbacks to avoid double intervals.
      */
     checkSchedule() {
         const { scheduleEnabled, scheduleStart, scheduleStop } = this.config;
@@ -296,25 +299,32 @@ class CopyBot {
         const startMins = parseInt(scheduleStart.split(':')[0]) * 60 + parseInt(scheduleStart.split(':')[1]);
         const stopMins = parseInt(scheduleStop.split(':')[0]) * 60 + parseInt(scheduleStop.split(':')[1]);
         const currentMins = now.getHours() * 60 + now.getMinutes();
-        const shouldBeRunning = currentMins >= startMins && currentMins < stopMins;
+        // Handle overnight wrap-around (e.g., 22:00 → 06:00)
+        // If startMins <= stopMins: normal range (e.g., 09:00 → 17:00)
+        // If startMins > stopMins: overnight (e.g., 22:00 → 06:00)
+        const shouldBeRunning = startMins <= stopMins
+            ? (currentMins >= startMins && currentMins < stopMins)
+            : (currentMins >= startMins || currentMins < stopMins);
         const isRunning = this.db.state.status === 'running';
         if (shouldBeRunning && !isRunning) {
             console.log(`[schedule] 🟢 Schedule trigger: ${currentTime} is within ${scheduleStart}-${scheduleStop}, starting bot...`);
-            this.db.state.status = 'running';
-            this.db.state.totalErrors = 0;
-            this.save();
-            this.pollTimer = setInterval(() => {
-                this.poll().catch((err) => console.error('[bot] Poll error:', err));
-            }, POLL_INTERVAL_MS);
-            this.redeemTimer = setInterval(() => {
-                this.redeemWinning().catch((err) => console.error('[bot] Redeem error:', err));
-            }, REDEEM_INTERVAL_MS);
-            console.log('[schedule] ✓ Bot started by schedule');
+            if (this.onStartCallback) {
+                this.onStartCallback();
+                console.log('[schedule] ✓ Bot started by schedule');
+            }
+            else {
+                console.warn('[schedule] ⚠ onStart callback not available');
+            }
         }
         else if (!shouldBeRunning && isRunning) {
             console.log(`[schedule] 🔴 Schedule trigger: ${currentTime} is outside ${scheduleStart}-${scheduleStop}, stopping bot...`);
-            this.stop();
-            console.log('[schedule] ✓ Bot stopped by schedule');
+            if (this.onStopCallback) {
+                this.onStopCallback();
+                console.log('[schedule] ✓ Bot stopped by schedule');
+            }
+            else {
+                console.warn('[schedule] ⚠ onStop callback not available');
+            }
         }
     }
     /** Write DB snapshot to disk */
@@ -765,6 +775,9 @@ class CopyBot {
             },
             getCurrentWallet: () => this.getCurrentWallet(),
         };
+        // Store callbacks for schedule to use
+        this.onStartCallback = hooks.onStart || null;
+        this.onStopCallback = hooks.onStop || null;
         (0, server_1.startServer)(hooks);
         // Do an immediate first poll
         console.log('[bot] First poll...');
@@ -799,6 +812,10 @@ class CopyBot {
             clearInterval(this.pollTimer);
         if (this.redeemTimer)
             clearInterval(this.redeemTimer);
+        // Clear schedule timer so manual stop isn't overridden by schedule
+        if (this.scheduleTimer)
+            clearInterval(this.scheduleTimer);
+        this.scheduleTimer = null;
         this.db.state.status = 'stopped';
         this.save();
         console.log('[bot] Stopped.');

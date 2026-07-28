@@ -30501,7 +30501,7 @@
     "lastPollAt": "2026-07-27T19:43:51.261Z",
     "lastPollTradeCount": 50,
     "totalTradesCopied": 1219,
-    "totalErrors": 31,
+    "totalErrors": 70,
     "startedAt": "2026-07-27T17:30:00.000Z",
     "pollIntervalMs": 30000,
     "paper": true
